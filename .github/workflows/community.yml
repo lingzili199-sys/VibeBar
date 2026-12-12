@@ -1,0 +1,86 @@
+name: Community desktop packages
+on:
+  push:
+    branches: ["community/0.1.15-enhanced.1"]
+permissions:
+  contents: read
+
+jobs:
+  package:
+    if: github.repository == 'lingzili199-sys/VibeBar'
+    name: Package ${{ matrix.id }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { id: macos-arm64, os: macos-latest, arch: arm64, target: aarch64-apple-darwin, bundles: app }
+          - { id: macos-intel, os: macos-latest, arch: x86_64, target: x86_64-apple-darwin, bundles: app }
+          - { id: windows-x64, os: windows-latest, arch: x64, target: x86_64-pc-windows-msvc, bundles: "msi,nsis" }
+          - { id: windows-arm64, os: windows-11-arm, arch: arm64, target: aarch64-pc-windows-msvc, bundles: nsis }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up Rust
+        run: |
+          rustup default stable
+          rustup target add ${{ matrix.target }}
+          rustc -Vv
+          node -v
+      - name: Build desktop bundles
+        working-directory: src-tauri
+        env:
+          CI: "true"
+        run: npx --yes --package=@tauri-apps/cli@2.13.0 tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} -- --locked
+      - name: Make and verify macOS disk image
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          app="src-tauri/target/${{ matrix.target }}/release/bundle/macos/VibeBar.app"
+          mkdir -p release-assets
+          out="release-assets/VibeBar_0.1.15-enhanced.1_${{ matrix.id }}.dmg"
+          stage="$(mktemp -d)"
+          ditto "$app" "$stage/VibeBar.app"
+          app="$stage/VibeBar.app"
+          cp LICENSE "$stage/LICENSE.txt"
+          ln -s /Applications "$stage/Applications"
+          binary=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")" = "0.1.15"
+          lipo "$app/Contents/MacOS/$binary" -verify_arch ${{ matrix.arch }}
+          codesign --force --deep --sign - "$app"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          hdiutil create -volname "VibeBar" -srcfolder "$stage" -ov -format UDZO "$out"
+          hdiutil verify "$out"
+          mount="$(mktemp -d)"
+          hdiutil attach -readonly -nobrowse -mountpoint "$mount" "$out"
+          trap 'hdiutil detach "$mount"' EXIT
+          codesign --verify --deep --strict --verbose=2 "$mount/VibeBar.app"
+          test -L "$mount/Applications"
+          shasum -a 256 "$out"
+      - name: Collect Windows installers
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $base = 'src-tauri/target/${{ matrix.target }}/release'
+          $bin = [IO.File]::ReadAllBytes((Resolve-Path "$base/vibebar.exe").Path)
+          $machine = [BitConverter]::ToUInt16($bin, [BitConverter]::ToInt32($bin, 60) + 4)
+          $expected = if ('${{ matrix.arch }}' -eq 'arm64') { 0xaa64 } else { 0x8664 }
+          if ($machine -ne $expected) { throw 'Wrong Windows architecture' }
+          New-Item -ItemType Directory -Path release-assets | Out-Null
+          $name = 'release-assets/VibeBar_0.1.15-enhanced.1_${{ matrix.id }}'
+          Copy-Item -LiteralPath (Get-Item "$base/bundle/nsis/*-setup.exe").FullName -Destination "$name-setup.exe"
+          if ('${{ matrix.arch }}' -eq 'x64') {
+            Copy-Item -LiteralPath (Get-Item "$base/bundle/msi/*.msi").FullName -Destination "$name.msi"
+            Copy-Item -LiteralPath "$base/vibebar.exe" -Destination "$name.exe"
+          }
+          Get-ChildItem release-assets -File | Get-FileHash -Algorithm SHA256 | Format-List
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.id }}
+          path: release-assets/*
+          if-no-files-found: error
+          retention-days: 7
