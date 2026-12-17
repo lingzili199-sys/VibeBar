@@ -1,0 +1,36 @@
+name: VibeBar macOS ARM64 check
+
+on:
+  push:
+    branches: [ci/macos-f5f2797]
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    name: Rust Test · macOS (ARM64)
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: f5f27974d0901c1d92c5399055ee4517583a7772
+          persist-credentials: false
+      - name: Verify checkout and native architecture
+        run: |
+          sw_vers
+          uname -m
+          git rev-parse HEAD
+          test "$(uname -m)" = arm64
+          test "$(git rev-parse HEAD)" = f5f27974d0901c1d92c5399055ee4517583a7772
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - name: Run Rust unit tests
+        working-directory: src-tauri
+        run: cargo test --locked
+      - name: Check build compiles cleanly
+        working-directory: src-tauri
+        run: cargo check --locked --all-targets
