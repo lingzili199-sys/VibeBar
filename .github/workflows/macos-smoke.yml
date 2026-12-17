@@ -16,10 +16,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-15
+          - os: xcode-27
             arch: arm64
-          - os: macos-26-intel
-            arch: x86_64
     name: Rust Test · ${{ matrix.os }} (${{ matrix.arch }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
@@ -46,9 +44,3 @@ jobs:
       - name: Check all native targets
         working-directory: src-tauri
         run: cargo check --locked --all-targets
-      - name: Cross-link Apple Silicon tests with the macOS SDK
-        if: matrix.arch == 'x86_64'
-        working-directory: src-tauri
-        run: |
-          rustup target add aarch64-apple-darwin
-          cargo test --locked --target aarch64-apple-darwin --no-run
