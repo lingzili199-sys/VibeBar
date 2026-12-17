@@ -1,0 +1,47 @@
+version: 2.1
+
+jobs:
+  mac-arm64:
+    macos:
+      xcode: "27.1.0"
+    resource_class: m4pro.medium
+    environment:
+      TEST_COMMIT: "f5f27974d0901c1d92c5399055ee4517583a7772"
+      GIT_TERMINAL_PROMPT: "0"
+    steps:
+      - run:
+          name: Verify Apple Silicon and fetch the public VibeBar candidate
+          command: |
+            set -euo pipefail
+            sw_vers
+            uname -m
+            test "$(uname -m)" = arm64
+            git init --quiet candidate
+            cd candidate
+            git -c credential.helper= fetch --depth=1 --no-tags https://github.com/lingzili199-sys/VibeBar.git "$TEST_COMMIT"
+            git checkout --detach FETCH_HEAD
+            git rev-parse HEAD
+            test "$(git rev-parse HEAD)" = "$TEST_COMMIT"
+      - run:
+          name: Run native Rust tests and check all targets
+          no_output_timeout: 20m
+          command: |
+            set -euo pipefail
+            cd candidate/src-tauri
+            if ! command -v rustup >/dev/null 2>&1; then
+              brew install rustup
+              export PATH="$(brew --prefix rustup)/bin:$PATH"
+            fi
+            rustup toolchain install stable --profile minimal
+            rustup run stable rustc -vV
+            rustup run stable rustc -vV | grep -Fx 'host: aarch64-apple-darwin'
+            rustup run stable cargo test --locked
+            rustup run stable cargo check --locked --all-targets
+
+workflows:
+  vibebar-mac:
+    jobs:
+      - mac-arm64:
+          filters:
+            branches:
+              only: ci/macos-f5f2797
