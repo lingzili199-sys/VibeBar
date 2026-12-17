@@ -3,6 +3,10 @@ name: VibeBar macOS Intel tests and ARM64 cross-link
 on:
   push:
     branches: [ci/macos-f5f2797]
+    # ARM64 retries only change these temporary workflows.
+    paths-ignore:
+      - .github/workflows/macos-smoke.yml
+      - .github/workflows/macos-intel.yml
 
 permissions:
   contents: read
